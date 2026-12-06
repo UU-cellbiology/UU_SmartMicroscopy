@@ -1,19 +1,25 @@
 ###############################################################
 '''                 IMPORTS                                 '''
 ###############################################################
-
+import sys
+import pathlib
+pt = str(pathlib.Path(__file__).parents[2])
+print('------------',pt)
+sys.path.insert(1,pt)
 #Import global variables to share between modules
 from UU_SmartMicroscopy.configs import globVars as gv, functions
 
 #Import interface
-from UU_SmartMicroscopy.Interface import mainWindow
+from UU_SmartMicroscopy.Interface.GUI_tkinter import mainWindow
 
 #Import bridge to microscope
-from UU_SmartMicroscopy.microscopeBridge import demo as demoMicroscope
+#import the CLASS from its submodule: the package __init__ does not re-export it, so
+#"from ...microscopeBridge import demo" would give the module and calling it would fail
+from UU_SmartMicroscopy.microscopeBridge.demo import demo as demoMicroscope
 
-#Import model to use, i.e., smart miroscopy experiment. 
+#Import model to use, i.e., smart miroscopy experiment.
 #NOTE: you should define the MODEL that you want to use, and from there you import the respective CONTROLLER and SEGMENTATION
-from UU_SmartMicroscopy.models import demo as demoModel
+from UU_SmartMicroscopy.models.demo import demo as demoModel
 
 #Import other libraries
 import os
@@ -21,6 +27,7 @@ import threading
 import datetime
 import time
 import tkinter
+import yaml
 
 ###############################################################
 '''                 THREADINGS                              '''
@@ -96,32 +103,47 @@ class ControlThread(threading.Thread):
 
 if __name__ == "__main__":
     ###############################################################
-    '''                 DEMO INPUTS                             '''
+    '''                 INPUTS FROM YAML                        '''
     ###############################################################
 
-    #Example data from repository, try also LEXY_U2OS_mCherry_100ms.tif
-    example_data    = 'Migration_HT1080_mCherry_100ms.tif'
+    #The launcher saves the configuration it runs as configs/saved_configs/Minimal_last.yaml.
+    #When Minimal.py is started directly, without the launcher, fall back to the template.
+    project_root = pathlib.Path(__file__).resolve().parents[2]
+    config_path = project_root / 'configs' / 'saved_configs' / 'Minimal_last.yaml'
+    if not config_path.exists():
+        config_path = pathlib.Path(__file__).resolve().parent / 'inputs.yaml'
+    print('Reading configuration from {}'.format(config_path))
 
-    #Number of points for the whole experiment
-    n_points        = 10
+    with open(config_path, 'r') as file:
+        yaml_config = yaml.safe_load(file)
 
-    #Time between points in seconds
-    interval_s      = 1
+    #merge all sections into one flat dictionary, same as OutcomeDriven
+    microscope_inputs = yaml_config.get('general_inputs', {}) | yaml_config.get('advanced_inputs', {})
+    for key in yaml_config.keys():
+        if 'functionalities' in key:
+            microscope_inputs = microscope_inputs | yaml_config[key]
+
+    #Minimal always runs the simulated microscope and the demo model, whatever the yaml selects
+    print("NOTE: Minimal.py always uses the demo microscope and the demo model "
+          "(configuration selects microscope='{0}', model='{1}').".format(
+              microscope_inputs.get('microscope'), microscope_inputs.get('model')))
+
+    #demo data: the configured file, or the migration example shipped with the repository.
+    #Try also info/demo_data/LEXY_U2OS_mCherry_100ms.tif
+    if not microscope_inputs.get('demo_path'):
+        microscope_inputs['demo_path'] = str(project_root / 'info' / 'demo_data' / 'Migration_HT1080_mCherry_100ms.tif')
+    if not os.path.isfile(microscope_inputs['demo_path']):
+        raise FileNotFoundError(
+            "Demo data not found: {0}\nSet demo_path in the launcher (advanced inputs), "
+            "or leave it empty to use the example from the repository.".format(microscope_inputs['demo_path']))
+
+    #LED state, same convention as OutcomeDriven
+    microscope_inputs['led_set'] = False
+    microscope_inputs['led_power'] = microscope_inputs.get('initPower', 0)
 
     ###############################################################
     '''                 CONNECT TO MICROSCOPE                   '''
     ###############################################################
-
-    #Get path to demo data
-    demo_path = os.path.abspath(os.path.join(os.path.dirname( __file__ ), os.pardir,os.pardir, 'info/demo_data'))
-    demo_path = demo_path + '/' + example_data
-
-    #Create directory with the inputs needed for the demo microscope
-    microscope_inputs = {
-        'demo_path'         : demo_path,
-        'n_time_points'     : n_points,
-        'time_interval_s'   : interval_s
-    }
 
     #Define microscope object
     Microscope = demoMicroscope(microscope_inputs)

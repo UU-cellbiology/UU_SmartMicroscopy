@@ -1,0 +1,93 @@
+{
+  "_about": [
+    "Microscope profiles: everything that differs between setups. One entry per microscope; the key is the profile name.",
+    "The launcher offers every profile as '<bridge>_<key>' (e.g. micromanager_PEX), or as just '<bridge>' when the key equals the bridge (demo).",
+    "To add a microscope, copy the entry closest to yours (PEX or OPTO), give it a new key and adapt the values; see 'Adding a microscope' in README.md.",
+    "Fields (Micro-Manager bridge):",
+    "  name                 human-readable name, shown when the experiment starts",
+    "  bridge               microscopeBridge module that drives it: micromanager, or demo for the simulated microscope",
+    "  mm_config_file       Micro-Manager hardware configuration (.cfg) to load in Micro-Manager before running; informative only",
+    "  channel_group        Micro-Manager configuration group whose presets are the imaging channels",
+    "  channel_readout      how to read the current channel: null = current preset of channel_group, or {device, property}",
+    "  led_power            {device, property} that sets the optogenetic LED power, or null when no device holds it",
+    "  led_switch           how to switch the LED: {group, on, off} = configuration group and presets, 'power' = write the power (0 = off) to led_power, or null",
+    "  startup_properties   list of {device, property, value} set once when the bridge starts",
+    "  focus_devices        Micro-Manager labels of the stepper z drive (zdrive) and of the piezo / perfect-focus offset (pfs_offset); the launcher offers them for z_device",
+    "  transpose_camera     camera-to-modulator calibration convention. false: camera image used as (row, column) and the modulator image transposed (PEX). true: camera image and calibration points used as (x, y) (OPTO). Flip it if the illumination appears mirrored across the diagonal",
+    "  simulated            true for a demo setup: LED changes are printed instead of only sent",
+    "  led_calibration      LED power -> irradiance (mW/cm2) used by LEXY_SAM: {max_power, fits: {attenuation OD: polynomial coefficients, highest power first}}, or the key of another profile to reuse its calibration"
+  ],
+
+  "PEX": {
+    "name": "PEXscope",
+    "bridge": "micromanager",
+    "mm_config_file": "",
+    "channel_group": "Channel",
+    "channel_readout": {"device": "TIFilterBlock1", "property": "Label"},
+    "led_power": {"device": "Mightex_BLS(USB)", "property": "normal_CurrentSet"},
+    "led_switch": {"group": "LED", "on": "Blue ON", "off": "Blue OFF"},
+    "startup_properties": [],
+    "focus_devices": {"zdrive": "TIZDrive", "pfs_offset": "TIPFSOffset"},
+    "transpose_camera": false,
+    "simulated": false,
+    "led_calibration": {
+      "max_power": 1000,
+      "fits": {
+        "0.0": [4.41480269e-25, -2.19459790e-21, 4.67006203e-18, -5.55564172e-15, 4.04514753e-12, -1.85255380e-09, 5.26500384e-07, -8.75911068e-05, 7.20427821e-03, 4.08846259e-01, 0.0],
+        "0.5": [1.45540422e-25, -7.22998680e-22, 1.53730246e-18, -1.82709303e-15, 1.32886943e-12, -6.07825856e-10, 1.72518330e-07, -2.86652496e-05, 2.35478005e-03, 1.33829724e-01, 0.0],
+        "0.9": [6.27292492e-26, -3.11345623e-22, 6.61399806e-19, -7.85320229e-16, 5.70605024e-13, -2.60733403e-10, 7.39341928e-08, -1.22765249e-05, 1.00873168e-03, 5.64286799e-02, 0.0],
+        "1.4": [2.02891422e-26, -1.00739179e-22, 2.14093695e-19, -2.54331305e-16, 1.84900983e-13, -8.45470172e-11, 2.39943052e-08, -3.98844667e-06, 3.28216385e-04, 1.82445370e-02, 0.0]
+      }
+    }
+  },
+
+  "OPTO": {
+    "name": "OPTOscope",
+    "bridge": "micromanager",
+    "mm_config_file": "",
+    "channel_group": "2-Channel",
+    "channel_readout": null,
+    "led_power": {"device": "pE-800", "property": "IntensityC"},
+    "led_switch": "power",
+    "startup_properties": [
+      {"device": "Mosaic3", "property": "PixelMode", "value": "256Grays"}
+    ],
+    "focus_devices": {"zdrive": "ZDrive", "pfs_offset": "PFSOffset"},
+    "transpose_camera": true,
+    "simulated": false,
+    "led_calibration": {
+      "max_power": 100,
+      "fits": {
+        "0.0": [3.76398739e-04, -6.24804269e-02, 1.39235446e+01, 0.0],
+        "0.5": [8.74529579e-05, -1.49971967e-02, 3.93786138e+00, 0.0],
+        "0.9": [4.23176634e-05, -7.16502492e-03, 1.51825109e+00, 0.0],
+        "1.5": [8.32678156e-06, -1.43096457e-03, 3.06984879e-01, 0.0],
+        "2.0": [1.90953468e-06, -3.11938512e-04, 6.70000706e-02, 0.0]
+      }
+    }
+  },
+
+  "DEMO": {
+    "name": "Micro-Manager demo (no hardware)",
+    "bridge": "micromanager",
+    "mm_config_file": "info/MMConfig_FeedbackDemo.cfg",
+    "channel_group": "Channel",
+    "channel_readout": null,
+    "led_power": null,
+    "led_switch": {"group": "LED", "on": "Blue ON", "off": "Blue OFF"},
+    "startup_properties": [],
+    "focus_devices": {"zdrive": "ZDrive", "pfs_offset": "PFSOffset"},
+    "transpose_camera": false,
+    "simulated": true,
+    "led_calibration": "PEX"
+  },
+
+  "demo": {
+    "name": "Simulated microscope (example data, no Micro-Manager)",
+    "bridge": "demo",
+    "focus_devices": {},
+    "transpose_camera": true,
+    "simulated": true,
+    "led_calibration": "PEX"
+  }
+}

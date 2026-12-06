@@ -1,0 +1,76 @@
+{
+  "dropdowns": {
+    "model": ["AutomaticPath", "LEXY_SAM"],
+    "setpoint_name": ["custom", "normalization", "normalization_nuc", "characterization", "standard_curve", "standard_curve_alt", "chirp", "process_noise_characterization"],
+    "LEXY_control_parameter": ["nucleus_intensity", "cytosol_intensity", "ratio"],
+    "LEXY_normalization": ["max", "range", "none"],
+    "controller_type": ["PID", "GS", "OpenLoop", "LQR", "MPC", "DMPC"],
+    "path_type": ["circle", "square", "triangle", "vline", "hline"],
+    "controller": ["Circle_pointer", "Edge_pointer"],
+    "segmentation": ["SAM", "Threshold"],
+    "attenuation": [0, 0.5, 0.9, 1.4, 1.5, 2.0],
+    "illumination_type": ["solid", "gradient", "wavegradient"],
+    "z_mode": ["absolute", "relative"],
+    "acquisition_order": ["auto", "tcpz", "tpcz"]
+  },
+  "dependent_dropdowns": {
+    "z_device": {
+      "depends_on": "microscope",
+      "options": {}
+    }
+  },
+  "obsolete_parameters": ["z_device_names", "confocal", "resolution", "gain", "laser_power", "scan_time", "pinhole", "useRoiArea", "use_wip", "wip_int", "wip_dur", "ahead_distance", "n_averages"],
+  "moved_parameters": {"inCycles": "advanced_inputs", "Cycle_pulseWidth": "advanced_inputs", "Cycle_length": "advanced_inputs"},
+  "help": {
+    "use_positions": "Run AutomaticPath at several stage positions. Requires PositionList.pos and RoiSet.zip in the experiment folder: one ROI per cell, named <position>_<cell>, e.g. pos1_cell1. The ROIs are fed straight to the segmentation, so no clicking is needed, and each position keeps its own cells, paths and data files. The number in the ROI name identifies the cell - the order of the ROIs in the file is irrelevant - and the cells are numbered across the WHOLE set, not per position: 2 cells at the first position and 3 at the second are cell1, cell2 and cell3, cell4, cell5. Cell k uses entry k of path_type / path_pos / illumination_type. Set inCycles to illuminate the positions with pulses.",
+    "acquisition_order": "Order of the acquisition axes. auto: channel outermost (tcpz), so the filter moves once per channel sweep - and position outermost (tpcz) only for multi-position runs without inCycles, where each position needs its own time slot and therefore all of its channels together. tcpz / tpcz force one order.",
+    "controller_type": "LEXY_SAM controller, one entry per cell; a shorter list repeats over the cells. PID: standard PID (uses pid_config). GS: gain-scheduled PID (uses pid_config). OpenLoop: the setpoint is applied directly as irradiance (characterization/normalization curves). LQR: uses lqr_config and model_parameters. MPC: uses mpc_config and model_parameters. DMPC: uses mpc_config and the ML model in Controllers/LEXY_Model (needs the [dmpc] extra). LQR, MPC and DMPC only support LEXY_normalization = max; MPC only supports nucleus_intensity. LQR, MPC and DMPC do NOT read time_interval_s: their model step is fixed at 15 s (dt = 15 in models/LEXY_SAM.py), so use time_interval_s = 15 with them. The DMPC model was trained at 15 s steps, so its step cannot simply be changed.",
+    "setpoint_name": "custom: use setpoint_array exactly as written. Any other choice GENERATES the setpoints at start-up and overwrites setpoint_array. The generated curves use fixed time spacing (15 s for chirp and process_noise_characterization, 30 s for characterization, 20-minute blocks for standard_curve and standard_curve_alt), not time_interval_s.",
+    "LEXY_control_parameter": "One entry per cell; a shorter list repeats over the cells. nucleus_intensity, cytosol_intensity or ratio (nucleus/cytosol). Normalization is chosen with LEXY_normalization. The old name normalized_nucleus_intensity is still accepted and read as nucleus_intensity with LEXY_normalization = range.",
+    "LEXY_normalization": "One entry per cell; a shorter list repeats over the cells. range: min-max normalization with LEXY_normalization_parameters. max: normalization by the maximum. none: raw intensities.",
+    "model_parameters": "LEXY aggregate model used by the LQR and MPC controllers: rate constants k_im, k_on, k_off, kp_n, kp_c, k_ex, and the initial state x_init. Not used by PID or OpenLoop.",
+    "x_init": "Initial state of the LEXY model, 4 values.",
+    "pid_config": "Used when controller_type is PID or GS.",
+    "lqr_config": "Used when controller_type is LQR. Costs are the diagonals of Q and R; covariances are for the Kalman filter. The LQR model step is fixed at 15 s, whatever time_interval_s is.",
+    "mpc_config": "Used when controller_type is MPC or DMPC. LQR, MPC and DMPC do NOT read time_interval_s: their model step is fixed at 15 s (dt = 15 in models/LEXY_SAM.py), so use time_interval_s = 15 with them. The DMPC model was trained at 15 s steps, so its step cannot simply be changed. Keep this group even for other controllers: LEXY_SAM reads it on every run.",
+    "time_interval_s": "Time between two time points, in seconds. Used by the acquisition and as the time step of PID and GS. LQR, MPC and DMPC do NOT read time_interval_s: their model step is fixed at 15 s (dt = 15 in models/LEXY_SAM.py), so use time_interval_s = 15 with them. The DMPC model was trained at 15 s steps, so its step cannot simply be changed.",
+    "prediction_horizon": "MPC / DMPC: number of steps the controller looks ahead. One step is always 15 s, whatever time_interval_s is, so 10 steps = 150 s.",
+    "num_cells": "Number of cells to initialise. Per-cell lists (setpoint_array, LEXY_control_parameter, LEXY_normalization, LEXY_normalization_parameters, controller_type) repeat when they are shorter than this.",
+    "microscope": "Microscope bridge and profile, as <bridge>_<profile>. The list comes from UU_SmartMicroscopy/configs/microscopes.json, where each profile holds the settings of one setup (Micro-Manager group and device names, focus devices, camera orientation, LED calibration); add a profile there to use your own microscope. micromanager_PEX / micromanager_OPTO: the setups at Utrecht University. micromanager_DEMO: no hardware - load info/MMConfig_FeedbackDemo.cfg in Micro-Manager and enable Tools > Options > Run pycro-manager server; the LED power is only logged. demo: simulated microscope streaming a TIFF, no Micro-Manager needed.",
+    "model": "Feedback model to run. AutomaticPath: steer cell migration along a path. LEXY_SAM: control the nuclear concentration of LEXY (PID, GS, OpenLoop, LQR, MPC or DMPC, see controller_type).",
+    "controller": "How the illuminated area is chosen. Circle_pointer draws a plain disc at the leading edge and ALWAYS uses solid illumination. Edge_pointer follows the cell edge and is the only controller that supports gradient and wavegradient.",
+    "illumination_type": "One entry per cell. gradient and wavegradient require controller = Edge_pointer; with Circle_pointer every cell falls back to solid.",
+    "number_of_rings": "Number of rings for wavegradient cells. Ignored by cells that are not wavegradient.",
+    "path_pos": "One entry per path: [[x,y], radius, n_points]. The radius may be a single value or a [rx,ry] pair - a single value on a square gives a square, a pair on a circle uses the first value. n_points is optional and defaults to 60.",
+    "n_points_free_motion": "Number of TIME POINTS at the start of the experiment with the optogenetic light off. Controllers are reset when it ends, so closed-loop control starts from a clean state.",
+    "use_zstack": "Acquire a z-stack at every time point. Leave off for a single plane - note that z_start = 0 is a valid absolute position and no longer means 'no stack'.",
+    "z_device": "Micro-Manager label of the focus device that drives the z-stack. The options are the focus_devices of the selected microscope profile (UU_SmartMicroscopy/configs/microscopes.json): the stepper z drive first, the piezo / perfect-focus offset second. For multi-position experiments this MUST match the focus device stored in PositionList.pos, or the run is refused. Not used by demo.",
+    "z_mode": "absolute: z_start/z_end are stage coordinates. relative: they are offsets around the current focus position.",
+    "inCycles": "Multi-position experiments only (AutomaticPath with use_positions). Off: each position is illuminated once per interval, for a long stretch. On: all positions are visited repeatedly in short pulses within one interval.",
+    "Cycle_pulseWidth": "Seconds of illumination per position per cycle. Only used when inCycles is on.",
+    "Cycle_length": "Seconds per cycle, including the pulse. Only used when inCycles is on.",
+    "LEXY_normalization_parameters": "[min,max] per cell, used by LEXY_normalization = range. A shorter list repeats over the cells.",
+    "setpoint_array": "One list of [time_s, setpoint] pairs per cell (times in seconds from the start of control). ONLY used when setpoint_name is custom - otherwise it is overwritten by the generated curve. A shorter list repeats over the cells.",
+    "pause_led": "Pause LED during acquisition? only mandatory for transmission acquisition. "
+  },
+  "requires_files": {
+    "AutomaticPath": {
+      "when": {"use_positions": true},
+      "files": [
+        ["PositionList.pos", "Micro-Manager stage position list. Save it from Micro-Manager (Stage Position List > Save As) into the experiment folder."],
+        ["RoiSet.zip", "Fiji ROI set with ONE ROI PER CELL to steer, named <position>_<cell> and numbered across the whole set (pos1_cell1, pos1_cell2, pos2_cell3, ...). The number, not the ROI order, says which cell is which. Save it with the ROI Manager (More >> Save...)."]
+      ]
+    }
+  },
+  "default_values": {
+
+  },
+  "slider_limits": {
+    "n_time_points": [1, 1000, 1],
+    "time_interval_s": [1, 120, 1],
+    "coolLED": [0, 100, 1],
+    "num_cells": [1, 20, 1],
+    "max_height": [100, 2000, 10],
+    "offset": [0, 200, 1]
+  }
+}

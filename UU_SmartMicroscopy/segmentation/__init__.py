@@ -1,7 +1,4 @@
-from .abstract_detector import Abstract_Detector
-from .SAM import SAM
-from .Threshold import Threshold
-
-__all__ = ["Abstract_Detector",
+# Segmentation algorithms are loaded by name from the models (segmentation: SAM | Threshold).
+__all__ = ["abstract_detector",
            "SAM",
            "Threshold"]

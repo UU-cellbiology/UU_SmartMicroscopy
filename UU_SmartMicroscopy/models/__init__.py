@@ -1,9 +1,6 @@
-from .abstract_model import AbstractModel
-from .AutomaticPath import AutomaticPath
-from .PID_LEXY_SAM import PID_LEXY_SAM
-from .demo import demo
-
-__all__ = ["AbstractModel",
+# Models are loaded by name from the use cases (model: AutomaticPath | LEXY_SAM); the file name
+# and the class name must both equal that name.
+__all__ = ["abstract_model",
            "AutomaticPath",
-           "PID_LEXY_SAM",
+           "LEXY_SAM",
            "demo"]

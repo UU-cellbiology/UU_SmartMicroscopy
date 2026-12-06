@@ -11,6 +11,7 @@ class mainWindow(AbstractInterface):
         #calibration from gv
         if gv.needsCali:
             calibration = gv.Calibration()
+            # calibration = gv.CalibrationPattern()
 
         #microscope sizes
         self.iw = iw
@@ -131,6 +132,9 @@ class mainWindow(AbstractInterface):
         self.popup.add_command(label=gv.menuList[2], command = self.mouse_left_release)
         self.popup.add_command(label=gv.menuList[3], command = self.mouse_right)
 
+        self.canvas.bind("<Motion>", self.moved)
+        self.tag = self.canvas.create_text(10, 10, text="", anchor="nw", font=("Courier", 12), fill='yellow') 
+
 
         #create test circular image 
         self.test = Image.fromarray((255*functions.circle(self.iw,self.inputs['max_height'],[int(self.iw/2),int(self.inputs['max_height']/2)],100)).astype("uint8"))
@@ -201,6 +205,10 @@ class mainWindow(AbstractInterface):
         if not gv.mod_ui_queue.empty():
             self.mod_pattern = gv.mod_ui_queue.get()
 
+        if max(self.processed_image.shape)*self.reduce_factor !=self.inputs['max_height']:
+                self.reduce_factor = self.inputs['max_height']/max(self.processed_image.shape)
+                self.iw, self.ih = self.processed_image.shape
+
         #select which image to display (image, modulator pattern, processed image) depending on the value of display_it
         if self.showAsRGB:
             if len(self.processed_image.shape) == 3:
@@ -212,11 +220,14 @@ class mainWindow(AbstractInterface):
 
             self.im = Image.fromarray(np.concatenate((self.processed_image[:,:,np.newaxis], self.pixels[:,:,np.newaxis], self.mod_pattern[:,:,np.newaxis]), axis = 2, dtype = np.uint8)).convert('RGB')
         else:
-            if self.display_it==0: 
+            if self.display_it==0:
                 self.im=Image.fromarray(self.pixels)
-            elif self.display_it==1: 
-                self.im=Image.fromarray(self.mod_pattern>0)
-            else: 
+            elif self.display_it==1:
+                #show the real grey levels sent to the modulator, not a binary silhouette.
+                #The pattern encodes per-cell power (255 = full LED power), so binarising it
+                #hid exactly the information this view exists to check.
+                self.im=Image.fromarray(np.clip(self.mod_pattern, 0, 255).astype("uint8"))
+            else:
                 self.im=Image.fromarray(self.processed_image)
 
         #resize image to window. This reduces the image such that the largest dimension fix in the canvas window. 
@@ -277,6 +288,12 @@ class mainWindow(AbstractInterface):
 
         gv.parameter_queue.put({"left_release":[int(event.y/self.reduce_factor),int(event.x/self.reduce_factor)], "left_release_set": True})
     
+    def moved(self, event):
+        '''
+            Draw the current coordinates of the cursor in the top left corner of the window
+        '''
+        self.canvas.itemconfigure(self.tag, text="(%r, %r)" % (round(event.x / self.reduce_factor), round(event.y / self.reduce_factor)))
+
     def mouse_left_release(self):
 
         gv.parameter_queue.put({"left_release":[int(self.start_roi_y / self.reduce_factor),int(self.start_roi_x  /self.reduce_factor)], "left_release_set": True})

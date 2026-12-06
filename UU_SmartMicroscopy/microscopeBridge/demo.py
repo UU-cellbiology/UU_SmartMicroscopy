@@ -19,11 +19,12 @@ import time
 from skimage import io
 from PIL import Image, ImageTk
 import tkinter
-from UU_SmartMicroscopy.configs import globVars as gv
+from pathlib import Path
+from ..configs import globVars as gv
 from .abstract_bridge import abstract_Bridge
 #endregion
 
-#endregion 
+#endregion
 
 #region DEMO
 class demo(abstract_Bridge):
@@ -55,7 +56,12 @@ class demo(abstract_Bridge):
             :param inputs: dictonary with all user inputs.
         '''
 
+        #inherit shared bridge state (start_illumination, snaps_to_take, busy)
+        super().__init__()
+
         #initial variables
+        # main_path = Path(__file__).parent.parent
+        # self.stack = io.imread(main_path / inputs['demo_path'])#[:,0]
         self.stack = io.imread(inputs['demo_path'])#[:,0]
         self.frame = 0
         self.im_height, self.im_width = self.stack.shape[1], self.stack.shape[2]
@@ -75,10 +81,17 @@ class demo(abstract_Bridge):
         self.running = False
         self.image_ready = False
         self.modulator_ready = False
+        self.start_illumination = False
+
+        #free-motion gating (see abstract_Bridge.update_illumination_gate)
+        self.snaps_to_take = inputs.get('n_points_free_motion', 0)
+        self.start_illumination = False
 
         #internal queue variables
         self.modulator_dict = {"image":np.zeros((self.im_height,self.im_width)), "power": self.led_power, "set": self.led_set}
         self.Acq_image = np.zeros((self.im_height,self.im_width))
+
+        self.busy = False
 
         print('DEMO MICROSCOPE')
 
@@ -89,7 +102,7 @@ class demo(abstract_Bridge):
         # self.frame += 1
         self.frame %= self.stack.shape[0]
         #return image from the stack
-        return image 
+        return image
 
     def shutdown(self):
         pass
@@ -132,6 +145,9 @@ class demo(abstract_Bridge):
         #increase acquisition image
         self.picNum+=1
 
+        #free-motion gating: picNum is a genuine time-point counter here (one per loop)
+        self.update_illumination_gate(self.picNum - 1)
+
         #get image
         self.Acq_image = self.live_image()
         self.image_ready = True
@@ -142,20 +158,20 @@ class demo(abstract_Bridge):
         self.modulator_ready = False
         mod_image = self.modulator_dict["image"]
 
-        #set LED power
-        self.led_set = self.modulator_dict['set']
-        self.led_power = self.modulator_dict['power']
+        #set LED power - zero while the free-motion period is still running
+        self.led_set = self.modulator_dict['set'] and self.start_illumination
+        self.led_power = self.modulator_dict['power'] * self.start_illumination
 
         #get image to show in GUI
         image = 255*(self.Acq_image/np.max(self.Acq_image))
         im=Image.fromarray(image)
         im=im.resize((int(self.im_width*self.reduce_factor),int(self.im_height*self.reduce_factor)),Image.Resampling.LANCZOS)
-        
-        #get modulator mask to show in GUI
-        mod_image = 255*(mod_image/np.max(mod_image))
+
+        #show what would actually be projected: dark while gated off, absolute grey levels otherwise
+        mod_image = (np.clip(mod_image, 0, 255) * self.start_illumination).astype("uint8")
         mod_image = Image.fromarray(mod_image)
         mod_image=mod_image.resize((int(self.im_width*self.reduce_factor),int(self.im_height*self.reduce_factor)),Image.Resampling.LANCZOS)
-        
+
         #update image in GUI
         self.canvasPhoto = ImageTk.PhotoImage(image=im,master=self.window)
         self.canvasPhotoMask = ImageTk.PhotoImage(image=mod_image,master=self.window)

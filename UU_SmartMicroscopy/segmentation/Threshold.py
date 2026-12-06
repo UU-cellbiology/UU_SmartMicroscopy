@@ -1,7 +1,7 @@
 """ This module implements threshold segmentation and naive tracking."""
 import warnings
 import numpy as np
-import scipy 
+import scipy, scipy.ndimage 
 from skimage import filters, feature, measure, segmentation
 from .abstract_detector import Abstract_Detector
 
@@ -40,6 +40,9 @@ class Threshold(Abstract_Detector):
             for reg in regions:
                 self.regions.append([reg[1],reg[0],reg[3],reg[2]])
         self.regions = np.array(self.regions)
+        #(the regions used to be printed here; with several positions that is one print
+        # per position per time point)
+        
     def run(self):
         """
         XXX 
@@ -50,19 +53,36 @@ class Threshold(Abstract_Detector):
             self.result = np.zeros([0,0])
             return
 
+        #clamp every box to the image: a tracked box that drifts past an edge otherwise yields a
+        #crop smaller than its box, and getResult crashed pasting it back (broadcast ValueError),
+        #which killed the model thread
+        H, W = self.image.shape[0], self.image.shape[1]
+        self.cropRegions = []
         self.imageCrop = []
         for reg in self.regions:
-            self.imageCrop.append(self.image[reg[0]:reg[2],reg[1]:reg[3]])
+            r0, c0 = max(int(reg[0]), 0), max(int(reg[1]), 0)
+            r1, c1 = max(min(int(reg[2]), H), r0), max(min(int(reg[3]), W), c0)
+            self.cropRegions.append([r0, c0, r1, c1])
+            self.imageCrop.append(self.image[r0:r1, c0:c1])
 
         self.result = []
         for image in self.imageCrop:
+            #nothing to segment (box outside the image, or a perfectly flat crop): empty mask
+            if image.size == 0 or np.ptp(image) == 0:
+                self.result.append(np.zeros(image.shape, dtype=int))
+                continue
             #add gaussian filter to data
             image = filters.gaussian(image, sigma=4)
             #substract background and use cuadratic scale to highlight differences
             image -= image.mean()
 
             #separate image in 2 classes using the Multi-Otsu threshold method
-            thresholds = filters.threshold_multiotsu(image, classes=2)
+            try:
+                thresholds = filters.threshold_multiotsu(image, classes=2)
+            except ValueError:
+                #too few distinct values to split into two classes: no cell here
+                self.result.append(np.zeros(image.shape, dtype=int))
+                continue
 
             #isolate cells as the pixels with higher intensity than the threshold
             cells = image > thresholds[0]
@@ -87,7 +107,11 @@ class Threshold(Abstract_Detector):
 
             #return segmented cells as mask
             self.result.append(segmented_cells)
-        self.result = np.array(self.result)
+        #object array: clamped crops near an edge can differ in shape from the others
+        result = np.empty(len(self.result), dtype=object)
+        for i, r in enumerate(self.result):
+            result[i] = r
+        self.result = result
     
     def getImage(self) -> np.ndarray:
         """Return the (reshaped) image as numpy array.
@@ -109,7 +133,8 @@ class Threshold(Abstract_Detector):
         res = []
         for i in range(len(self.result)):
             empty = np.zeros(self.image.shape)
-            empty[self.regions[i][0]:self.regions[i][2],self.regions[i][1]:self.regions[i][3]] = self.result[i]
+            r = getattr(self, 'cropRegions', self.regions)[i]
+            empty[r[0]:r[2], r[1]:r[3]] = self.result[i]
             res.append(empty)
         return res
     
@@ -136,10 +161,10 @@ class Threshold(Abstract_Detector):
             xc = np.argmax(xArr)
             yc = np.argmax(yArr)
 
-            regions.append([self.regions[i][1]+xc-self.imageCrop[i].shape[0]//2,
-                           self.regions[i][0]+yc-self.imageCrop[i].shape[1]//2,
-                           self.regions[i][3]+xc-self.imageCrop[i].shape[0]//2,
-                           self.regions[i][2]+yc-self.imageCrop[i].shape[1]//2])
+            regions.append([max(self.regions[i][1]+xc-self.imageCrop[i].shape[0]//2,0),
+                           max(self.regions[i][0]+yc-self.imageCrop[i].shape[1]//2,0),
+                           min(self.regions[i][3]+xc-self.imageCrop[i].shape[0]//2,self.image.shape[0]),
+                           min(self.regions[i][2]+yc-self.imageCrop[i].shape[1]//2,self.image.shape[1])])
         self.setup(np.array(regions))
 
 if __name__ == "__main__":

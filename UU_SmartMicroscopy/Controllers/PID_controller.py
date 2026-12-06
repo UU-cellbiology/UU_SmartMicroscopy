@@ -1,5 +1,6 @@
 import numpy as np
 from .abstract_controller import AbstractController
+from ..configs import functions
 
 class PIDController(AbstractController):
     """
@@ -46,15 +47,11 @@ class PIDController(AbstractController):
         self.enable_gain_scheduling = True
 
         if dynamic_gains is None:
-            impr=0.75
-            areaCorr = 1
-            
-            # Enable gain scheduling with default parameters
-            self.dynamic_Kp = np.array([30,30,20*impr,20*impr,5*impr])*areaCorr
-            self.dynamic_Ki = np.array([0.2,0.1,0.05,0.03,0.01])*areaCorr
-            self.dynamic_Kd = np.array([0.001, 0.001, 0.001, 0.001, 0.001])*areaCorr
-            self.operating_points = np.array([0.0, 0.25, 0.5, 0.75, 1.0])
  
+            self.dynamic_Kp = np.array([3.5, 2.8, 2.4, 1.5, 1])
+            self.dynamic_Ki = np.array([0.025, 0.013, 0.01, 0.0045, 0.0027])
+            self.dynamic_Kd = np.array([0, 0, 0, 0, 0])
+            self.operating_points = np.array([0.5, 0.625, 0.75, 0.875, 1.0]) 
 
         else:
             # Enable gain scheduling with input parameters
@@ -64,24 +61,15 @@ class PIDController(AbstractController):
             self.operating_points = dynamic_gains["operating_points"]
 
     def step(self, measurement, target, prev_control_applied = None, scheduling_variable=None):
-        """
-        Computes the PID control output given a measurement and reference value.
-
-        Parameters
-        ------
-        :param measurement: Measurement value on which the PID controller should act
-        :param target: Reference value to control toward
-
-        Notes
-        -----
-        .. math:: e = target - measurement
-        .. math:: u = K_p  e + K_i  \int e dt + K_d \frac{de}{dt}s
-        """
         # Get the current gains for the PID controller
         Kp, Ki, Kd, Kb = self.get_gains(scheduling_variable)
 
+        #calibrate value depending on setup XXX for now, based on fcs
+        cal_measurement = functions.LEXYcalibration(measurement)
+        print('Concentration value', cal_measurement)
+
         # Compute difference between target measurement and current measurement
-        e = self.parity * (target - measurement)
+        e = self.parity * (target - cal_measurement)
 
         # Update integrator
         if prev_control_applied is None or not self.enable_antiwindup:
@@ -99,8 +87,9 @@ class PIDController(AbstractController):
         derivative = (e - self.previous_error) / self.dt
         self.previous_error = e
 
+        self.previous_control = Kp * e + Ki * self.integral["value"] + Kd * derivative
         # Return PID control output
-        return Kp * e + Ki * self.integral["value"] + Kd * derivative
+        return self.previous_control, cal_measurement
 
     def get_gains(self, scheduling_variable=None):
         """
@@ -119,3 +108,8 @@ class PIDController(AbstractController):
             Ki = np.interp(scheduling_variable, self.operating_points, self.dynamic_Ki)
             Kd = np.interp(scheduling_variable, self.operating_points, self.dynamic_Kd)
             return Kp, Ki, Kd, Ki / Kp
+
+    def reset(self):
+        self.integral["value"] = 0
+        self.previous_error = 0
+        self.previous_control = 0

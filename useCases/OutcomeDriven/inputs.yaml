@@ -1,116 +1,235 @@
 ---
 general_inputs:
-    #save settings (file name, path, calibration path for magnification calibration)
-    file_name                       : 'run02_4cells'
-    folder_name                     : 'E:\Josiah\2025-05-16_HT1080-TIAM_Cy5_multiCell_pingpong'
+    #save settings (file name and folder where the data is saved)
+    #a relative folder_name is resolved against the repository folder
+    file_name                       : 'experiment'
+    folder_name                     : 'results'
 
     #model for feedback experiment
-    # choose between 'AutomaticPath' for migration experiment | 'PID_LEXY_SAM' for concentration experiments
+    # choose between 'AutomaticPath' for migration experiments | 'LEXY_SAM' for concentration experiments
     model                           : 'AutomaticPath'
 
     #Microscope in use
-   # choose from the following options | 'micromanager_PEX' | 'micromanager_OPTO' | 'demo'
-    microscope                      : 'micromanager_PEX'
+    # choose from the following options | 'micromanager_PEX' | 'micromanager_OPTO' | 'micromanager_DEMO' | 'demo'
+    # micromanager_DEMO runs Micro-Manager without hardware: load info/MMConfig_FeedbackDemo.cfg first (LED power is only logged)
+    # demo streams a TIFF from info/demo_data and needs neither Micro-Manager nor hardware
+    microscope                      : 'demo'
 
     #number of measurement points and their time interval in seconds
-    n_time_points                   : 1440
-    time_interval_s                 : 60
+    n_time_points                   : 100
+    time_interval_s                 : 10
+
+    #acquire a z-stack at every time point.
+    #NOTE: this is explicit. z_start = 0 is a legal absolute position, so it can no longer
+    #double as "no z-stack".
+    use_zstack                      : False
+
+    #Micro-Manager label of the focus device that drives the z-stack. The launcher offers the devices of the
+    #selected microscope (the focus_devices of its profile in UU_SmartMicroscopy/configs/microscopes.json), e.g. 'ZDrive' (stepper motor) | 'PFSOffset' (piezo / perfect focus offset)
+    #For multi-position experiments this MUST match the device stored in PositionList.pos,
+    #otherwise the run is refused before the microscope is touched.
+    z_device                        : 'ZDrive'
+
+    #are z_start/z_end absolute stage coordinates, or offsets around the current focus position?
+    #choose between 'absolute' | 'relative'
+    z_mode                          : 'absolute'
+
+    #z-stack values [IN UM; absolute stage coordinates, or offsets when z_mode is 'relative']
+    z_start                         : 29000
+    z_end                           : 32000
+    z_step                          :  250
+
+    #Power of optogenetic LED. Initial value
+    initPower                       : 5
+
+    #Number of TIME POINTS at the start of the experiment with the optogenetic light off.
+    #When this period ends the model controllers are reset, so closed-loop control starts
+    #from a clean state instead of acting on error accumulated while the light was off.
+    n_points_free_motion            : 5
 
     #acquisition settings: list of tuples with name of channel and exposure time, fluorescence setting, and attenuation for optogenetic signal
-    coolLED                         : 10
-    attenuation                     : 0
-    channels                        : 
-    - ['5-QDOT',100]
+    coolLED                         : 5
+    attenuation                     : 0.0
+    channels                        :
+    - ['3-YFP',200]
+    - ['6-DIC_N2',200]
 
     #size of the cell in pixel [width, height] for segmentation
-    cell_size                       : [400,400]
+    cell_size                       : [80,80]
 
-functionalities_PID_LEXY_SAM: 
+functionalities_PID_LEXY_SAM:
     #size of the nucleus in pixel [width, height] for box ONLY for LEXY
-    nucleus_size                    : [200,200]
+    nucleus_size                    : [180,180]
 
-    #setpoint_array is for concentration experiments. It is a list of tuples, each tuple has the format (time,setpoint), to assign a new controller setpoint at a certain time (in seconds).
-    setpoint_array                  : 
-    - [0,0.5]
-    - [600,0.8]
-    - [1200,0.2]
-    - [1800,0.5]
-    - [2400,0.8]
-    - [3000,0.2]
-    - [3600,0.5]
-    - [4200,0.8]
-    - [4800,0.2]
-    - [5400,0.5]
-    - [6000,0.8]
-    - [6600,0.2]
+    # Number of cells to initialize for controlling (can be larger than actually controlled cells)
+    num_cells                       : 2
+
+    # Choose custom to use array definition. To use predefined setpoint sequence set: normalization | normalization_nuc | characterization | standard_curve | standard_curve_alt | chirp | process_noise_characterization.
+    setpoint_name                   : 'custom'
+
+    #setpoint_array is for concentration experiments. It is a list of tuples, each tuple has the format (time,setpoint), to assign a new controller setpoint at a certain time (in seconds). For each cell a seperate list of tuples is needed.
+    setpoint_array                  :
+    - [[    0,0.5],[  900,0.3],[ 1800,0.4],[ 2700,0.2]]
+    - [[    0,0.0],[ 1500,1.0],[ 2700,0.0]]
 
     # LEXY controlled parameter (One of: ["nucleus_intensity", "cytosol_intensity", "ratio"], corresponding to nucleus, cytosol and nucleus-cytosol ratio control )
-    LEXY_control_parameter          : 
+    LEXY_control_parameter          :
     - 'nucleus_intensity'
+
+    # Normalization strategy (One of: ["range", "max", "none"]), corresponding to min-max normalization, max normalization, and no normalization
+    LEXY_normalization :
+    - "max"
+
     # Minimum and maximum intensity of controlled variable (nucleus, cytosol, ration), used for normalization
-    LEXY_normalization_parameters   : 
-    - [50,452]
-
-    # Use gain scheduling or anti-windup in LEXY PID controller
-    use_gainscheduling              : True
-    use_antiwindup                  : False
-
-    #PID_coef is a list with 3 floats, representing the P,I, and D coefficients for the LEXY controller
-    PID_coef                        : [9.0,0.005,0.3]
+    LEXY_normalization_parameters   :
+    - [0,1000]
 
     #set illuminate_nucleus as True for LEXY to only illuminate nucleus, set it as False to illuminate the full cell
-    illuminate_nucleus              : False
+    illuminate_nucleus              : True
 
-functionalities_AutomaticPath: 
+    #set illuminate_disk as True to illuminate a disc around the nucleus centre instead of the mask
+    illuminate_disk                 : False
+
+    # One entry per cell (a shorter list repeats over the cells).
+    # Options: PID | GS | OpenLoop | LQR | MPC | DMPC
+    controller_type                  :
+    - 'PID'
+
+    # LEXY aggregate model parameters. Used for LQR and MPC kim, kon, koff, kp_n, kp_c, kex
+    model_parameters:
+        k_im                :  0.0062
+        k_on                :  0.001
+        k_off               :  0.0016
+        kp_n                :  0.0048
+        kp_c                :  0.0
+        k_ex                :  0.025
+        x_init              :  [0.19, 1, 0.62, 0.17]
+
+    pid_config:
+        # PID-related parameters
+        # Used by PID and GS. GS (gain scheduling) interpolates the gains over the operating point.
+        # Anti-windup in LEXY PID controller
+        use_antiwindup                  : False
+
+        #PID_coef is a list with 3 floats, representing the P,I, and D coefficients for the LEXY controller
+        PID_coef                        : [8,0.05,0.0]
+
+    lqr_config:
+        # LQR-related parameters
+        state_cost_LQR                : [1000, 1000, 1000]   # Q matrix diagonal elements
+        input_cost_LQR                : [1]          # R matrix (1 element list)
+
+        state_covariance_LQR          : [0.0001, 0.0001, 0.0001, 0.001, 0.001, 0.1, 0.01, 0.01]  # First 3 elements: System process, 2 elements disturbance states, 5 elements for reference gen. system
+        measurement_covariance_LQR    : [0.02, 1.0e-7]         # Measurement noise variance, reference generating system noise variance
+
+    mpc_config:
+        # MPC-related parameters (also used by DMPC)
+        state_cost                  : [100]
+        input_cost                  : [0.01]
+        input_derivative_cost       : 0.01
+
+        state_covariance            : [0.01, 0.01, 0.01, 0.01, 0.1]  # First 4 elements: system process, last element: disturbance state
+        measurement_covariance      : [0.02]
+
+        prediction_horizon          : 10
+        # True: the controller sees the future setpoints over the horizon. False: it holds the next one
+        reference_lookahead         : False
+
+functionalities_AutomaticPath:
+    #Multiple positions. When True, two files prepared by hand must be in
+    #folder_name: PositionList.pos (Micro-Manager stage position list) and RoiSet.zip (Fiji ROI
+    #set, ONE ROI PER CELL, named <position>_<cell>). The ROIs replace clicking: they are fed
+    #straight to the segmentation. The NUMBER in the ROI name identifies the cell, so the order
+    #of the ROIs in the file does not matter. Number the cells across the WHOLE set, not per
+    #position: 2 cells at the first position and 3 at the second are pos1_cell1, pos1_cell2,
+    #pos2_cell3, pos2_cell4, pos2_cell5. Cell k uses entry k of path_type / path_pos /
+    #illumination_type (reused cyclically if shorter).
+    #Set inCycles (advanced_inputs) to illuminate the positions with pulses.
+    use_positions                   : False
+
     #power_array is for migration experiments. It is a list of lists, each inner list has the format (loop,step,power), to assign a new led power at a certain loop and step on that loop.
-    power_array                     : 
-    - [0,0,1]
+    power_array                     :
+    - [0,0,10]
 
     #type of path to draw. Choose between circle | square | triangle | vline | hline
-    path_type                       : 
-    - 'square'
-    - 'square'
-    - 'square'
-    - 'square'
-    # - 'square'
-    # - 'square'
+    path_type                       :
+    - 'circle'
 
+    #select controler, either cell edge or circle | Circle_pointer or Edge_pointer
+    #NOTE: Circle_pointer always uses SOLID illumination. gradient and wavegradient below
+    #are only honoured by Edge_pointer; with Circle_pointer they are ignored (with a warning).
+    controller                      : 'Circle_pointer'
 
-    #path_pos has the structure [(x,y), r, n] with x,y center of path, r size of path (for circle and square), and n number of points
-    path_pos                        : 
-    - [[1150, 1000], [450,750], 100]
-    - [[1150, 1000], [450,750], 100]
-    - [[1150, 1000], [450,750], 100]
-    - [[1150, 1000], [450,750], 100]
-    # - [[1150, 1000], [450,750], 100]
-    # - [[1000, 1150], 450, 40]
-    # - [[1000, 1150], 450, 40]
-    # - [[1000, 1150], 450, 40]
+    #edge width for cell illumination OR circle diameter (default 20 in px)
+    edge_width                      : 20
 
+    #path_pos has the structure [[x,y], r, n] with x,y center of path, r size of path, and n number of points.
+    #r may be a single value or a [rx,ry] pair for ANY path type:
+    #  - a single value on a square gives a square
+    #  - a pair on a circle uses the first value
+    #n is optional and defaults to 60.
+    path_pos                        :
+    - [[480,320], 150]
+
+    # Use traffic light system or not?
+    avoidCollision                : True
+
+    #illumination_type has the stucture typeX where typeX is the type of illumination chosen for cell X
+    #Choose between solid | gradient | wavegradient
+    illumination_type               :
+    - 'solid'
+
+    #number_of_rings is the number of rings chosen for cells in case where the illumination is 'wavegradient'
+    #Otherwise this value will not impact the experiment
+    #Choose between solid | gradient | wavegradient
+    number_of_rings               : 6
 
 advanced_inputs:
     #max_height and offset: (int) set image display size
     max_height                      : 700
     offset                          : 0
 
+    #order of the acquisition axes. 'auto' keeps the channel axis outermost (fewest filter
+    #changes) and only switches to position-major for multi-position runs WITHOUT inCycles,
+    #where every position needs its own time slot within the interval.
+    #force with 'tcpz' (channel outermost) or 'tpcz' (position outermost)
+    acquisition_order               : 'auto'
+
     #waiting time if you have a multichannel measurement - in seconds
     waiting_multichannel            : 1
 
-    #extra_zoom: (int, 0 or 1) 1.5x manual magnification. 
+    #pause LED during acquisition? only mandatory for transmission acquisition
+    pause_led                       : True
+
+    #extra_zoom: (int, 0 or 1) 1.5x manual magnification.
     extra_zoom                      : 0
 
+    #Illuminate the positions of a multi-position experiment with pulses (AutomaticPath with
+    #use_positions). False: the interval is split so each position is
+    #illuminated once, for a long stretch. True: every position is visited repeatedly in short
+    #pulses within one interval. Pulse width and cycle length in seconds; the cycle length
+    #INCLUDES the pulse width.
+    inCycles                        : False
+    Cycle_pulseWidth                : 3
+    Cycle_length                    : 5
+
+    #expected delay in hardware from one setting to another in seconds. Depends on setup
+    expectedHardwareDelay           : 1
+
     #cali_coordinates: (list of tuples with pair of ints) coordinates of the 3 spots used for calibration. If you want to use coordinate from file, set this as None.
-    cali_coordinates                : 
-    - [250,350]
-    - [350,250]
-    - [360,350]
-
+    cali_coordinates                :
+    - [350, 500]
+    - [400, 450]
+    - [410, 500]
     #calibration file name
-    cal_file_path                   : 'cal_file_60.txt'
+    cal_file_path                   : 'cal_file.json'
 
-    #demo path. Leave emty if you want to use demo images from repository
+
+    #demo path. Leave empty if you want to use demo images from repository
     demo_path                       : ''
 
     #segmentation algorithm. Choose between SAM | Threshold
-    segmentation                       : 'SAM'
+    #SAM (Segment Anything) needs the optional [sam] dependencies and downloads a 2.4 GB model
+    #on first use; a GPU is strongly recommended. Threshold needs neither.
+    segmentation                    : 'Threshold'
 ...

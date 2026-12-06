@@ -1,16 +1,79 @@
 #region Libraries
 import numpy as np                                                                      # Pytho's backbone - math
 import csv                                                                              # save data in .csv format
+from scipy import ndimage
 import importlib
 from ..configs import functions                                                                        # Tailored-made functions
-from ..Controllers.Direction_controller import Direction_controller
+from ..configs import globVars as gv                                                    # shared stage position
+from ..configs import positions as position_files                                       # PositionList.pos / RoiSet.zip
 from .abstract_model import AbstractModel
 #endregion 
+
+#default number of points used when the user did not specify one in path_pos
+DEFAULT_PATH_POINTS = 60
+
+
+def normalize_path_param(path_param):
+    '''
+        Bring one path_pos entry into the canonical form [center, [rx, ry], n_points].
+
+        The shapes differ per path type: a circle only needs one radius, while a square
+        accepts a pair so it can be rectangular. Writing the yaml for one and selecting the
+        other used to crash - the circle broadcasting a 2-element radius against n_points
+        angles, the square subscripting a scalar radius - and a path_pos without a third
+        element raised IndexError before any of that. Rather than forcing the user to
+        remember which form belongs to which type, accept both and adapt:
+            - a scalar radius becomes [r, r], so a square built from it is simply a square
+            - a pair used by a single-radius path keeps its first value
+            - a missing point count falls back to DEFAULT_PATH_POINTS
+
+        Parameters
+        ----------
+        :param path_param: (list) raw entry from path_pos, e.g. [[x,y], r] or [[x,y], [rx,ry], n]
+
+        Return
+        ----------
+        :return: (tuple) center (np.array), radius (list of 2 floats), n_points (int)
+    '''
+
+    if path_param is None:
+        return np.array([0,0]), [1,1], DEFAULT_PATH_POINTS
+
+    if len(path_param) < 2:
+        raise ValueError('path_pos entry {0} is incomplete: expected at least [center, radius], '
+                         'e.g. [[500,500], 100] or [[500,500], [100,200], 60].'.format(path_param))
+
+    center = np.array(path_param[0])
+
+    #accept a scalar radius or an [rx, ry] pair, whatever the path type needs
+    radius = path_param[1]
+    if np.isscalar(radius):
+        radius = [radius, radius]
+    else:
+        radius = list(radius)
+        if len(radius) == 1:
+            radius = [radius[0], radius[0]]
+        elif len(radius) > 2:
+            radius = radius[:2]
+
+    #point count is optional
+    if len(path_param) >= 3 and path_param[2]:
+        n_points = int(path_param[2])
+    else:
+        n_points = DEFAULT_PATH_POINTS
+
+    return center, radius, n_points
+
 
 class MigrationCell():
     def __init__(self,path_type,path_param):
         '''
-            XXX
+            One cell following one path.
+
+            Parameters
+            ----------
+            :param path_type: (string) shape of the path to follow
+            :param path_param: (list) [center, radius, n_points]; radius may be a scalar or a pair
         '''
 
         self.path_param = path_param
@@ -20,6 +83,7 @@ class MigrationCell():
         self.mask_area = 0
 
         self.direction = 1
+        self.changedirection = True #another way of collision avoidance
 
         #loop control: variables to change parameters (e.g. LED intensity) after certain loops
         self.smart_loop_parameters = {
@@ -30,7 +94,7 @@ class MigrationCell():
         #controlled parameters - parameters related to the control of the cell
         self.controlled_parameters = {
             "direction": np.array([0,0]),       #vector pointing in the direction from centroid of cell to closest point of path
-            "shape": 1.5,                       #angular width for the illuminated area
+            "shape": 1.2,                       #angular width for the illuminated area
             "id": np.array([0,0]),              #position to take as a reference to select segmented cell
             "id_set": False,                    #flag to set new id of the cell 
             "path_set": False                   #flag to set new mod_image
@@ -60,12 +124,12 @@ class MigrationCell():
             :return: (numpy array) array with indexes (both in x and y) of the points in the path.
         '''
 
-        #check if we have input from user
-        if self.path_param is not None:
-            center = np.array(self.path_param[0])
-            radius = self.path_param[1] 
-            n_points = self.path_param[2]
-            
+        #check if we have input from user.
+        #radius is always normalized to a [rx, ry] pair here: single-radius paths take rx,
+        #rectangle-capable paths take both, so either yaml spelling works for any path type.
+        center, radius_xy, n_points = normalize_path_param(self.path_param)
+        radius = radius_xy[0]
+
         #draw a circular path
         if path_type=='circle' or (path_type is None):
 
@@ -90,7 +154,8 @@ class MigrationCell():
             path = np.ones((n_points,2))
 
             #get an array with 4 elements, each of them containing an array of 2 elements corresponding to the indexes of the vertices of the square
-            vertices = np.tile(center,(4,1)) + np.array([[radius[0],radius[1]],[-radius[0],radius[1]],[-radius[0],-radius[1]],[radius[0],-radius[1]]])
+            #radius_xy is always a pair, so a scalar radius in the yaml yields a true square
+            vertices = np.tile(center,(4,1)) + np.array([[radius_xy[0],radius_xy[1]],[-radius_xy[0],radius_xy[1]],[-radius_xy[0],-radius_xy[1]],[radius_xy[0],-radius_xy[1]]])
 
             #iterate the vertices and the side of the square
             for i in range(4):
@@ -241,8 +306,12 @@ class AutomaticPath(AbstractModel):
         #get segmentation class
         models_module = importlib.import_module('UU_SmartMicroscopy.segmentation.{}'.format(functionalities['segmentation']))
         class_ = getattr(models_module, functionalities['segmentation'])
-        # from ..segmentation import Threshold as class_
         self.model = class_()
+
+        #get controller class
+        models_module = importlib.import_module('UU_SmartMicroscopy.Controllers.{}'.format(functionalities['controller']))
+        class_ = getattr(models_module, 'Direction_controller')
+        self.controller = class_()
 
         #Assign valaues from functionalities. Assign default of no input
         if functionalities is not None:
@@ -251,22 +320,42 @@ class AutomaticPath(AbstractModel):
             path_type = functionalities['path_type']
             self.path_param = functionalities['path_pos']
             self.cellSize = functionalities['cell_size']
+            self.IlluminationType = functionalities['illumination_type']
+            self.ringnumber = functionalities['number_of_rings'] if 'wavegradient' in self.IlluminationType else 1
+            self.cellSize = functionalities['cell_size']
+            self.avoidCollision = functionalities['avoidCollision']
             if not power_array:
                 power_array = [[np.inf,0,0]]
             if not self.cellSize:
                 self.cellSize = [250,250]
             self.wh = self.cellSize[0]//2
             self.hh = self.cellSize[1]//2
+            self.edgeWidth = functionalities['edge_width']
         else:
             self.led_power = 1
             power_array = [[np.inf,0,0]]
             self.path_param = None
             path_type = []
             self.wh, self.hh = 250,250
+            self.edgeWidth = 20
+            self.avoidCollision = True
 
         #if type is a single word and not a list, make it a list
         if type(path_type)==type(''):
             path_type = [path_type]
+
+
+        #only Edge_pointer can shape the illumination; Circle_pointer always draws a plain disc.
+        #Say so out loud instead of silently discarding what the user configured.
+        if functionalities['controller'] != 'Edge_pointer':
+            overridden = sorted({t for t in self.IlluminationType if t != 'solid'})
+            if overridden:
+                print("[MIGRATION] WARNING: controller '{0}' only supports solid illumination. "
+                      "Ignoring illumination_type {1} and using 'solid' for every cell. "
+                      "Select 'Edge_pointer' to use gradient/wavegradient.".format(
+                          functionalities['controller'], overridden))
+            for i in range(len(self.IlluminationType)):
+                self.IlluminationType[i] = 'solid'
 
         #parameters for control - commands relating the GUI to the control model!
         self.parameter_controls = {
@@ -280,7 +369,7 @@ class AutomaticPath(AbstractModel):
         
         #controlled parameters - parameters related to the control of the cell
         self.controlled_parameters = {
-            "shape": 1.5,                       #angular width for the illuminated area
+            "shape": 1.0,                       #angular width for the illuminated area XXX
             "id": np.array([0,0]),              #position to take as a reference to select segmented cell
             "id_set": False,                    #flag to set new id of the cell 
             "path_set": False                   #flag to set new mod_image
@@ -303,18 +392,29 @@ class AutomaticPath(AbstractModel):
 
         #array of boxes for SAM
         self.setup_array = []
-
-        self.changedirection = True #another way of collision avoidance
-
-        self.controller = Direction_controller()
+        self.wavesModUI = []
+        self.wavesDisplay = None
 
         n=100
         s = np.arange(3, n, 2)
         for m in range(3, int(n ** 0.5)+1, 2):
             if s[(m-3)//2]:
                 s[(m*m-3)//2::m]=0
-        self.primes=np.r_[2, s[s>0]] 
-        
+        self.primes=np.r_[2, s[s>0]]
+
+        #Multi-position support, opt-in with use_positions. The cells then come from RoiSet.zip
+        #(one ROI per cell) instead of from clicking, and every position keeps its own cells,
+        #paths, segmentation boxes and data files. The pulsed illumination per position is the
+        #bridge's inCycles loop, which only needs gv.positions to exist.
+        self.use_positions = bool(functionalities.get('use_positions', False)) if functionalities else False
+        self.positions = {}
+        self.pos_states = {}
+        self.pos = None
+        self.halves = []
+
+        if self.use_positions:
+            self.setup_positions(functionalities, path_type, im_height, im_width)
+
         #drop menu GUI list
         self.menu_list = [
             "Unassigned",
@@ -323,9 +423,204 @@ class AutomaticPath(AbstractModel):
             "Select region"
         ]
         
-        #print click order:
-        print('---MIGRATION EXPERIMENTS---')
-        print('TO SEGMENT: first right click the cell. once the segmentation is correct, double left click the cell.')
+        #print click order - only when the cells are selected by hand; with use_positions they
+        #come from the ROI set and there is nothing to click
+        if not self.use_positions:
+            print('---MIGRATION EXPERIMENTS---')
+            print('TO SEGMENT: first right click the cell. once the segmentation is correct, double left click the cell.')
+
+    def setup_positions(self, functionalities, path_type, im_height, im_width):
+        '''
+            Build the per-position state of a multi-position experiment from the two files that
+            are prepared by hand in the experiment folder:
+
+                PositionList.pos ... where to go
+                RoiSet.zip       ... which cells to steer there, one ROI per cell, named
+                                     <position>_<cell>
+
+            The cells are numbered in the ROI NAMES, across the whole set and not per
+            position: with 2 cells at the first position and 3 at the second the names are
+            pos1_cell1, pos1_cell2, pos2_cell3, pos2_cell4, pos2_cell5. Cell k then takes
+            entry k of the per-cell lists (path_type, path_pos, illumination_type), reused
+            cyclically if they are shorter. The order of the ROIs inside the file plays no
+            role, so the ROI manager may be re-sorted freely.
+
+            Parameters
+            ----------
+            :param functionalities: (dictionary) model inputs, must contain folder_name
+            :param path_type: (list of strings) path shape per cell
+            :param im_height: (positive int) height of the processed image
+            :param im_width: (positive int) width of the processed image
+        '''
+
+        folder = functionalities['folder_name']
+
+        self.positions, coordinates, focus_device = position_files.load_position_list(
+            folder, 'AutomaticPath')
+
+        rois = position_files.load_rois(folder, self.positions.keys(), 'AutomaticPath',
+                                       min_parts=2, scheme='<position>_<cell>')
+
+        #the bridge drives the multi-position acquisition and the pulses from these
+        gv.positions = coordinates
+        gv.focusDevice = focus_device
+
+        total = sum(len(rois[label]) for label in self.positions)
+
+        if total == 0:
+            raise ValueError(
+                'RoiSet.zip holds no ROI for any position of the position list. Name one ROI '
+                'per cell as <position>_<cell>, using the labels of PositionList.pos.')
+
+        if total != len(path_type):
+            print('[MIGRATION] NOTE: {0} ROI(s) but {1} entry/entries in path_type - the '
+                  'per-cell lists are reused cyclically.'.format(total, len(path_type)))
+
+        for label in self.positions:
+
+            cells, boxes, halves, illumination, numbers = [], [], [], [], []
+
+            for roi in rois[label]:
+
+                #which cell this is comes from the number in the ROI name (<position>_<cell>),
+                #not from the order of the ROIs in the file
+                k = roi['index']
+
+                cell = MigrationCell(path_type[k % len(path_type)],
+                                     self.path_param[k % len(self.path_param)])
+
+                #the ROI replaces the right click: the cell starts selected, at the ROI centre
+                cell.internal_parameters["centroid"] = np.array([int(roi['y']), int(roi['x'])])
+                cell.maskReady = False
+                cells.append(cell)
+
+                half = int(roi['a']) if roi['a'] else max(self.wh, 1)
+                halves.append(half)
+                boxes.append([int(roi['x']) - half, int(roi['y']) - half,
+                              int(roi['x']) + half, int(roi['y']) + half])
+
+                illumination.append(self.IlluminationType[k % len(self.IlluminationType)])
+                numbers.append(roi['cell'])
+
+            self.pos_states[label] = {
+                'cells': cells,
+                'num_cells': len(cells),
+                'current_cell': max(len(cells) - 1, 0),
+                'setup_array': boxes,
+                'halves': halves,
+                'illumination': illumination,
+                'numbers': numbers,
+                'processed_image_list': [np.zeros((im_height, im_width)) for _ in range(max(len(cells), 1))],
+                'listOfMasks': [],
+                'wavesModUI': [],
+                'wavesDisplay': None,
+                'file': None,
+            }
+
+        #there is nothing to click, so control starts straight away
+        self.controlled_parameters["path_set"] = True
+
+        self.pos = next(iter(self.positions))
+        self.load_position_state(self.pos)
+
+        print('---MIGRATION EXPERIMENTS: {0} position(s), {1} cell(s)---'.format(
+            len(self.positions), total))
+
+        for label in self.positions:
+            state = self.pos_states[label]
+            print('   {0}: cell(s) {1} -> entry/entries {2} of the per-cell lists, '
+                  'illumination {3}'.format(
+                      self.positions[label]['label'], state['numbers'],
+                      [roi['index'] for roi in rois[label]], state['illumination']))
+
+    def load_position_state(self, label):
+        '''
+            Make the cells of one position the ones the model works on.
+
+            Parameters
+            ----------
+            :param label: (string) position label, lower case
+        '''
+
+        state = self.pos_states[label]
+
+        self.cells = state['cells']
+        self.num_cells = state['num_cells']
+        self.current_cell = state['current_cell']
+        self.setup_array = state['setup_array']
+        self.halves = state['halves']
+        self.IlluminationType = state['illumination']
+        self.processed_image_list = state['processed_image_list']
+        self.listOfMasks = state['listOfMasks']
+        self.wavesModUI = state['wavesModUI']
+        self.wavesDisplay = state['wavesDisplay']
+        self.file = state['file']
+
+    def store_position_state(self, label):
+        '''
+            Keep what the model has for one position before switching to another.
+
+            Parameters
+            ----------
+            :param label: (string) position label, lower case
+        '''
+
+        self.pos_states[label].update({
+            'cells': self.cells,
+            'num_cells': self.num_cells,
+            'current_cell': self.current_cell,
+            'setup_array': self.setup_array,
+            'halves': self.halves,
+            'illumination': self.IlluminationType,
+            'processed_image_list': self.processed_image_list,
+            'listOfMasks': getattr(self, 'listOfMasks', []),
+            'wavesModUI': self.wavesModUI,
+            'wavesDisplay': self.wavesDisplay,
+            'file': self.file,
+        })
+
+    def select_position(self):
+        '''
+            Point the model at the position the stage is at.
+
+            The stage position is matched to the nearest entry of the position list. A stage position that matches none of them keeps the current one, so a
+            move in progress cannot mix the cells of two positions.
+        '''
+
+        target = self.pos
+
+        for label, info in self.positions.items():
+            if (info['coo'][0] // 10 == gv.stagePos[0] // 10
+                    and info['coo'][1] // 10 == gv.stagePos[1] // 10):
+                target = label
+                break
+
+        if target == self.pos:
+            return
+
+        self.store_position_state(self.pos)
+        self.load_position_state(target)
+        self.pos = target
+
+    def update_tracking_boxes(self):
+        '''
+            Re-centre each segmentation box on the centroid the controller just measured.
+
+            With several positions the segmenter is shared, so its own region tracking
+            (updateRegions) cannot follow one position without losing the others. The boxes
+            are therefore tracked here, per position.
+        '''
+
+        for i, cell in enumerate(self.cells):
+
+            if i >= len(self.setup_array) or i >= len(self.halves):
+                break
+
+            centroid = cell.internal_parameters["centroid"]
+            row, col = int(centroid[0]), int(centroid[1])
+            half = self.halves[i]
+
+            self.setup_array[i] = [col - half, row - half, col + half, row + half]
 
     def process_step(self, cam_image):
         '''
@@ -337,6 +632,19 @@ class AutomaticPath(AbstractModel):
             ----------
             :param cam_image: (2D array uint8) image collected from camera
         '''
+
+        #several positions: switch to the cells of the position the stage is at and segment
+        #them from the boxes tracked in update_tracking_boxes
+        if self.use_positions:
+
+            self.select_position()
+
+            self.model.setImage(image=cam_image[np.newaxis])
+            self.model.setup(np.array(self.setup_array))
+            self.model.run()
+            self.processed_image_list = self.model.getResult()
+
+            return
 
         #segment cells in image
         if self.model.getRegions().shape[0] > 0:
@@ -359,6 +667,10 @@ class AutomaticPath(AbstractModel):
             XX controller_step and create_directed_pattern are too mixed. For next version they have to be properly separated.
         '''
 
+        #stay on the position the stage is at (process_step may have been called for another one)
+        if self.use_positions:
+            self.select_position()
+
         #for current segmenting cell
         #if flag of path_set is on, get the (new) point in the path closest to the centroid of the cell
         if self.controlled_parameters["path_set"]:
@@ -378,7 +690,7 @@ class AutomaticPath(AbstractModel):
             cells_ready = self.current_cell+1
 
         #run traffic lights
-        if cells_ready>1:
+        if cells_ready>1 and self.avoidCollision:
             viewCells,collision = self.traffic_light()
         else:
             viewCells = np.array(0)
@@ -431,7 +743,7 @@ class AutomaticPath(AbstractModel):
                 self.cells[n_cell].controlled_parameters["direction"] = self.cells[n_cell].internal_parameters["path"][self.cells[n_cell].internal_parameters["pp_id"]]
 
             #turn around
-            if self.changedirection:
+            if self.cells[n_cell].changedirection:
                 returning = False
                 if cells_ready>1:
                     self.cells[n_cell].direction*= 2*(n_cell not in collision)-1
@@ -442,6 +754,39 @@ class AutomaticPath(AbstractModel):
 
             #get new modulator image based on the path and the shape. if path_set is off, the image is empty
             cell_image = self.controlled_parameters["path_set"]*self.create_directed_pattern(self.controlled_parameters["shape"],n_cell,returning)
+            
+            #list of masks for wavegradients
+            if self.IlluminationType[n_cell] == 'wavegradient':
+
+                if n_cell ==  self.IlluminationType.index('wavegradient'):
+                    ResetMasks = True
+                else :
+                    ResetMasks = False
+
+                cell_image = cell_image*0
+                #rings follow the same gate as every other pattern: nothing before "Begin controller".
+                #Without this they were drawn from the not-yet-settled segmentation right after a cell
+                #was selected (a transient blob), and projected by the wave cycle during selection.
+                if self.controlled_parameters["path_set"]:
+                    newMasks = [m.copy() for m in self.controller.listOfMasks]
+                else:
+                    newMasks = [np.zeros_like(m) for m in self.controller.listOfMasks]
+                if ResetMasks:
+                    self.listOfMasks = newMasks
+                else:
+                    for i in range(len(newMasks)):
+                        self.listOfMasks[i] += newMasks[i]
+                
+                if self.listOfMasks != []:
+                    WUI = [255*ndimage.binary_erosion(msk,iterations=5) for msk in self.listOfMasks]
+                    self.wavesModUI = np.sum(np.array(WUI),axis=0)
+                    #GUI-only view of the rings. The eroded overlay above erases rings thinner than ~10 px,
+                    #i.e. every ring of a realistic cell, so the display uses the full rings with alternating
+                    #band intensities to keep neighbours distinguishable. Hardware patterns are unaffected.
+                    self.wavesDisplay = np.sum([(255 if i % 2 == 0 else 110) * (np.asarray(msk) > 0) for i, msk in enumerate(self.listOfMasks)], axis=0)
+                else:
+                    self.wavesModUI = []
+                    self.wavesDisplay = None
 
             #sum mask area in pixels #XXX this is wrong, it should be processed_image_list!
             self.cells[n_cell].mask_area = self.processed_image_list[n_cell].flatten().sum()
@@ -450,8 +795,15 @@ class AutomaticPath(AbstractModel):
             cell_images.append(cell_image)
 
         #get mask in layers XXX
-        self.mod_image = np.sum(cell_images,0)
-        self.processed_image = np.int32(np.sum(self.processed_image_list,0)*11 + self.mod_image*7 + viewCells*3)
+        #Modulator contract: uint8 in [0,255], saturating where cell patterns overlap
+        self.mod_image = functions.to_modulator_uint8(np.sum(cell_images,0))
+        #overlay is a LABEL image: use the presence of the pattern, not its grey level, so a
+        #0-255 pattern does not swamp the segmentation layer in the GUI
+        self.processed_image = np.int32(np.sum(self.processed_image_list,0)*11 + (self.mod_image>0)*7 + viewCells*3)
+
+        #follow the cells of this position for the next time it is visited
+        if self.use_positions:
+            self.update_tracking_boxes()
     
     def create_directed_pattern(self, width, cell_num,reverse=0):
         '''
@@ -495,7 +847,10 @@ class AutomaticPath(AbstractModel):
                              (not self.controlled_parameters["id_set"] and  not self.cells[cell_num].maskReady),
                              self.cells[cell_num],
                              width,
-                             reverse)
+                             self.IlluminationType[cell_num],
+                            self.ringnumber,
+                             reverse,
+                             self.edgeWidth)
         self.cells[cell_num].internal_parameters["L2"] = self.controller.L2
         self.cells[cell_num].internal_parameters["centroid"] = self.controller.centroid
 
@@ -526,23 +881,53 @@ class AutomaticPath(AbstractModel):
             except:
                 pass
 
+    def reset(self):
+        '''
+            Restart the migration loop bookkeeping when illumination is enabled after the
+            free-motion period.
+
+            The cells were free to move while the light was off, so the loop/step counters
+            that drive the power schedule refer to motion that was never steered. Restarting
+            them makes power_array entries count from the first illuminated step, and
+            clearing pp_id forces the closest path point to be re-acquired from where each
+            cell actually ended up.
+        '''
+
+        #with several positions every position's cells were free to move, not only the current one
+        if self.use_positions:
+            cells = [c for state in self.pos_states.values() for c in state['cells']]
+        else:
+            cells = list(self.cells)
+
+        for cell in cells:
+            cell.smart_loop_parameters["loop_number"] = -1
+            cell.internal_parameters["pp_id"] = None
+            cell.direction = 1
+
+        print('[MIGRATION] Path tracking reset: illumination starts now.')
+
     def write_data(self, time='', date='',fpath=''):
         '''
-            Function to export data to file. 
+            Function to export data to file.
             In this model, we do not export data every frame, so this is an empty function.
         '''
 
         #save file name (using legacy self.file)
         if self.file is None:
+            #one set of files per position, so the cells of different positions do not mix
+            tag = '_{0}'.format(self.positions[self.pos]['label']) if self.use_positions else ''
             file = []
             for i in range(len(self.cells)):
-                f = r'\Acq_{0}_{1}-{2}_cell{3}.csv'.format(str(date),time[11:13],time[14:16],i)
+                f = r'\Acq_{0}_{1}-{2}{4}_cell{3}.csv'.format(str(date),time[11:13],time[14:16],i,tag)
                 file.append(f)
                 #Create header
                 with open(fpath+f, 'a', newline='') as csvfile:
                     csvwriter = csv.writer(csvfile, delimiter=' ', quoting=csv.QUOTE_MINIMAL)
                     csvwriter.writerow(['Step','Loop','LED', 'Centroid_X', 'Centroid_Y','mask_area'])
             self.file = file
+
+            if self.use_positions:
+                self.pos_states[self.pos]['file'] = file
         
         for i,cell in enumerate(self.cells):
             #get data in one list (ratio, power, setpoint, and 3 coeff)

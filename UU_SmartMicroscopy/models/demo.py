@@ -6,7 +6,7 @@ from skimage import measure
 #endregion 
 
 class demo(AbstractModel):
-    def __init__(self,functionalities=None):
+    def __init__(self,im_height=10,im_width=10,functionalities=None):
         #initialize variables
         self.processed_image = None
         self.mod_image = None
@@ -15,7 +15,7 @@ class demo(AbstractModel):
         self.rClick = None
 
         #initialize segmentation
-        self.modelCell = Threshold()
+        self.modelCell = Threshold.Threshold()
 
         # controlled parameters - parameters related to the control system
         self.controlled_parameters = {
@@ -81,9 +81,10 @@ class demo(AbstractModel):
 
 
             #create googly eyes
-            self.mod_image = self.create_googly_face_matrix(centroid,width)
+            #Modulator contract: uint8 in [0,255], so promote the boolean face to full scale
+            self.mod_image = self.create_googly_face_matrix(centroid,width).astype("uint8")*255
         else:
-             self.mod_image = np.zeros(self.processed_image.shape)
+             self.mod_image = np.zeros(self.processed_image.shape, dtype="uint8")
 
     def set_parameters(self, queue_dict):
 

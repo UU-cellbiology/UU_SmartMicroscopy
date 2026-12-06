@@ -1,13 +1,17 @@
-from .configs import functions,globVars
-from .Controllers import Direction_controller,PID_controller
-from .Interface import GUI_tkinter
-from .microscopeBridge import demo,micromanager
-from .models import AutomaticPath,PID_LEXY_SAM
-from .segmentation import SAM,Threshold
+"""
+UU_SmartMicroscopy: modular Python platform for feedback (smart) microscopy.
 
-__all__ = ["functions", "globVars",
-           "Direction_controller", "PID_controller",
-           "GUI_tkinter",
-           "demo", "micromanager",
-           "AutomaticPath", "PID_LEXY_SAM",
-           "SAM", "Threshold"]
+Sub-packages are not imported here, so that importing the package does not pull in heavy optional
+dependencies (torch, do-mpc, ...). Import what you need explicitly, e.g.
+    from UU_SmartMicroscopy.models.demo import demo
+    from UU_SmartMicroscopy.configs import globVars as gv
+"""
+
+__version__ = "2.0.0"
+
+__all__ = ["configs",
+           "Controllers",
+           "Interface",
+           "microscopeBridge",
+           "models",
+           "segmentation"]
